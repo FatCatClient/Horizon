@@ -21,6 +21,12 @@ export class WorkerClient {
 
   private waiters: WaiterDef[] = [];
 
+  static readonly RETIRE_TIMEOUT = 60 * 1000;
+
+  private retiring = false;
+  private terminated = false;
+  private retireTimer: ReturnType<typeof setTimeout> | undefined;
+
   constructor(jsFile: string) {
     this.worker = new Worker(jsFile);
     this.worker.onmessage = this.generateMessageProcessor();
@@ -88,12 +94,51 @@ export class WorkerClient {
     this.waiters = _.filter(this.waiters, w => w.id !== id);
 
     // log.silly('store.worker.waiter.clear', this.waiters.length);
+
+    if (this.retiring && this.waiters.length === 0) this.terminate();
+  }
+
+  retire(): void {
+    if (this.retiring) return;
+    this.retiring = true;
+
+    if (this.waiters.length === 0) {
+      this.terminate();
+      return;
+    }
+
+    this.retireTimer = setTimeout(
+      () => this.terminate(),
+      WorkerClient.RETIRE_TIMEOUT
+    );
+  }
+
+  private terminate(): void {
+    if (this.terminated) return;
+    this.terminated = true;
+
+    if (this.retireTimer) clearTimeout(this.retireTimer);
+    this.worker.terminate();
+
+    const pending = this.waiters;
+    this.waiters = [];
+    for (const w of pending)
+      w.reject(
+        new Error(
+          `Profile store worker retired before '${w.request.cmd}' finished`
+        )
+      );
+
+    log.debug('store.worker.client.retired', { abandoned: pending.length });
   }
 
   async request(
     cmd: ProfileStoreCommand,
     params: Record<string, any> = {}
   ): Promise<any> {
+    if (this.terminated)
+      throw new Error(`Profile store worker is retired; '${cmd}' not sent`);
+
     const id = this.generateId();
 
     const request: IndexedRequest = {

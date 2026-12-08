@@ -30,6 +30,10 @@ export class WorkerStore implements PermanentIndexedStore {
     return store;
   }
 
+  retire(): void {
+    this.workerClient.retire();
+  }
+
   async getProfile(name: string): Promise<ProfileRecord | undefined> {
     const record: ProfileRecord | undefined = await this.workerClient.request(
       'get',
